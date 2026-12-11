@@ -31,7 +31,7 @@ template<typename Driver, typename... Args> std::unique_ptr<Driver> make_refresh
 
 template<typename Driver> std::unique_ptr<Driver> make_display() { return make_refreshed<Driver>(); }
 
-template<> std::unique_ptr<EPaperJD79660> make_display() { return make_refreshed<EPaperJD79660>(nullptr, 0); }
+template<> std::unique_ptr<EPaperJD79660> make_display() { return make_refreshed<EPaperJD79660>(nullptr, 0, true); }
 
 /// Runs the UPDATE state; true if the update goes on to send the frame.
 bool update_is_sent(EPaperBase &display) {

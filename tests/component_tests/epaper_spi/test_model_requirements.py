@@ -254,6 +254,88 @@ def test_full_update_every_accepted_for_mono_sticky(
     assert result["full_update_every"] == 5
 
 
+# --- JD7966x partial window ---------------------------------------------------
+
+
+def _jd79660_config(model: str = "waveshare-4.2in-g", **overrides: Any) -> ConfigType:
+    config: ConfigType = {
+        "id": "test_display",
+        "model": model,
+        "dc_pin": 21,
+        "busy_pin": 22,
+        "reset_pin": 23,
+        "cs_pin": 5,
+    }
+    config.update(overrides)
+    return config
+
+
+def test_4_2in_g_accepts_full_update_every(
+    set_core_config: SetCoreConfigCallable,
+    set_component_config: Callable[[str, Any], None],
+) -> None:
+    """The 4.2in-G opts into windowed transfers (partial_window), so full_update_every > 1
+    is accepted: partial updates transfer only the dirty rectangle."""
+    _setup_esp32(set_core_config, set_component_config)
+
+    result = CONFIG_SCHEMA(_jd79660_config(full_update_every=5))
+
+    assert result["full_update_every"] == 5
+
+
+def test_4_2in_g_default_full_update_every(
+    set_core_config: SetCoreConfigCallable,
+    set_component_config: Callable[[str, Any], None],
+) -> None:
+    """Leaving full_update_every at its default of 1 means full-frame updates only."""
+    _setup_esp32(set_core_config, set_component_config)
+
+    result = CONFIG_SCHEMA(_jd79660_config())
+
+    assert result["full_update_every"] == 1
+
+
+@pytest.mark.parametrize("model", ["waveshare-1.54in-g", "waveshare-2.13in-g"])
+def test_jd7966x_fast_update_models_accept_full_update_every(
+    model: str,
+    set_core_config: SetCoreConfigCallable,
+    set_component_config: Callable[[str, Any], None],
+) -> None:
+    """A fast_update sequence is a partial update too, so these models take full_update_every > 1.
+    Regression guard: extend() copies the base model's partial_update=False into every child, so
+    the old setdefault() never fired and the fast_update sequences were unreachable from YAML."""
+    _setup_esp32(set_core_config, set_component_config)
+
+    result = CONFIG_SCHEMA(_jd79660_config(model, full_update_every=5))
+
+    assert result["full_update_every"] == 5
+
+
+def test_7_5in_h_rejects_full_update_every_above_one(
+    set_core_config: SetCoreConfigCallable,
+    set_component_config: Callable[[str, Any], None],
+) -> None:
+    """The 7.5in-H has neither fast_update nor partial_window: full refresh only."""
+    _setup_esp32(set_core_config, set_component_config)
+
+    with pytest.raises(cv.Invalid, match="does not support partial update"):
+        CONFIG_SCHEMA(_jd79660_config("waveshare-7.5in-h", full_update_every=5))
+
+
+def test_4_2in_g_partial_window_in_generated_constructor(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+) -> None:
+    """The 4.2in-G model reaches the generated code: no fast_update sequence (nullptr, 0)
+    and the partial_window flag as the trailing constructor argument."""
+    main_cpp = generate_main(component_config_path("jd79660_partial_window_test.yaml"))
+
+    assert re.search(
+        r'EPaperJD79660\("WAVESHARE-4\.2IN-G",\s*400,\s*300,.*nullptr,\s*0,\s*true\)',
+        main_cpp,
+    )
+
+
 # --- check_requirements -------------------------------------------------------
 
 
