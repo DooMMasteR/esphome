@@ -12,11 +12,17 @@ class JD79660(EpaperModel):
     class_name = "EPaperJD79660"
     source_files = ("epaper_spi_jd79660.cpp",)
 
-    def __init__(self, name, class_name=None, fast_update=None, **kwargs):
-        # Only a fast_update sequence lets the driver do anything but a full refresh
-        kwargs.setdefault("partial_update", fast_update is not None)
+    def __init__(
+        self, name, class_name=None, fast_update=None, partial_window=False, **kwargs
+    ):
+        # A fast_update sequence or windowed transfers let the driver do anything but a
+        # full refresh. Assign rather than setdefault: extend() copies the parent's
+        # defaults into the child, and a partial_update already there (False) would win.
+        if fast_update is not None or partial_window:
+            kwargs["partial_update"] = True
         super().__init__(name, class_name=class_name, **kwargs)
         self.fast_update = fast_update
+        self.partial_window = partial_window
 
     def option(self, name, fallback=cv.UNDEFINED) -> cv.Optional | cv.Required:
         # Validate required pins, as C++ code will assume existence
@@ -41,7 +47,7 @@ class JD79660(EpaperModel):
                 ),
                 len(flat_fast_update),
             )
-        return (*fast_update,)
+        return (*fast_update, self.partial_window)
 
 
 jd79660 = JD79660(
@@ -149,6 +155,46 @@ jd79660.extend(
         (0xE3, 0x00,),
         (0xE9, 0x01,),
         (0x30, 0x08,),
+        # Power On (0x04): Must be early part of init seq = Disabled later!
+        (0x04,),
+    ),
+)
+
+# Waveshare 4.2inch e-Paper (G)
+#
+# 400x300, 4 colors (BWYR, 2bpp), controller JD79668 (JD7966x family).
+# Vendor init derived from vendor sample code
+# <https://github.com/waveshareteam/e-Paper/blob/master/E-paper_Separate_Program/4in2_e-Paper_G/ESP32/EPD_4in2g.cpp>
+# Compatible MIT license, see esphome/LICENSE file.
+#
+# Note: busy pin uses LOW=busy, HIGH=idle. Configure with inverted: true in YAML.
+# Note: no fast_update sequence in the vendor sample. partial_window enables windowed
+# RAM writes (R83H, JD79668AA 8.2.24) so partial updates transfer only the dirty
+# rectangle; refresh stays full screen. The datasheet does not state that the DTM
+# write pointer follows the window, so the window semantics are pending hardware
+# verification on this panel.
+# Note: init includes undocumented vendor registers 0xAE/0xB0/0xBD/0xBE (taken
+# verbatim from the vendor sample).
+#
+# fmt: off
+jd79660.extend(
+    "Waveshare-4.2in-G",
+    width=400,
+    height=300,
+    partial_window=True,
+
+    initsequence=(
+        (0x4D, 0x78,),
+        (0x00, 0x0F, 0x29,),
+        (0x06, 0x0d, 0x12, 0x24, 0x25, 0x12, 0x29, 0x10,),
+        (0x30, 0x08,),
+        (0x50, 0x37,),
+        (0x61, 400 // 256, 400 % 256, 300 // 256, 300 % 256,),  # RES: 400x300
+        (0xAE, 0xCF,),
+        (0xB0, 0x13,),
+        (0xBD, 0x07,),
+        (0xBE, 0xFE,),
+        (0xE9, 0x01,),
         # Power On (0x04): Must be early part of init seq = Disabled later!
         (0x04,),
     ),
