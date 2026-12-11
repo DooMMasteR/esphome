@@ -180,16 +180,93 @@ void EPaperJD79660::write_fastinit_() {
   this->send_init_sequence_(this->fast_update_, this->fast_update_length_);
 }
 
-bool EPaperJD79660::transfer_data() {
-  // For now always send full frame buffer in chunks.
-  // JD79660 might support partial window transfers. But sample code missing.
-  // And likely minimal impact, solely on SPI transfer time into RAM.
+bool EPaperJD79660::use_window_() const {
+  // partial_ is only ever true when full_update_every_ > 1 cycles an update, but check both:
+  // the window must never engage on a model/config that never sent a full frame first.
+  return this->partial_window_ && this->is_using_partial_update_() && this->partial_;
+}
 
+void EPaperJD79660::write_partial_window_(uint16_t hrst, uint16_t hred, uint16_t vrst, uint16_t vred, bool enable) {
+  // JD79668AA section 8.2.24: PTH_ENB=0 (sources follow HRST/HRED). The IC reads HRST[1:0],
+  // HRST[9], HRED[9], VRST[9], VRED[9] as 00b and HRED[1:0] as 11b whatever is written, so the
+  // don't-care bits below are written as 0.
+  const uint8_t params[9] = {
+      (uint8_t) ((hrst >> 8) & 0x03),  // D1:D0 = HRST[9:8], D4 = PTH_ENB = 0
+      (uint8_t) (hrst & 0xFC),         // D7:D2 = HRST[7:2] (bit positions unchanged)
+      (uint8_t) ((hred >> 8) & 0x03),  // D1:D0 = HRED[9:8]
+      (uint8_t) (hred & 0xFC),         // D7:D2 = HRED[7:2]
+      (uint8_t) ((vrst >> 8) & 0x03),  // D1:D0 = VRST[9:8]
+      (uint8_t) (vrst & 0xFF),         // D7:D0 = VRST[7:0]
+      (uint8_t) ((vred >> 8) & 0x03),  // D1:D0 = VRED[9:8]
+      (uint8_t) (vred & 0xFF),         // D7:D0 = VRED[7:0]
+      (uint8_t) (enable ? 1 : 0),      // D0 = PMODE
+  };
+  this->cmd_data(CMD_PARTIAL_WINDOW, params, sizeof params);
+}
+
+bool EPaperJD79660::transfer_window_chunks_() {
+  uint8_t bytes_to_send[MAX_TRANSFER_SIZE];
+  size_t buf_idx = 0;
+  const uint32_t start_time = App.get_loop_component_start_time();
+
+  // Window geometry, identical rounding to transfer_data(): 4px granular horizontally.
+  const uint16_t hrst = this->x_low_ & ~0x0003;
+  const uint16_t hred = (this->x_high_ - 1) | 0x0003;
+  const size_t first_byte = hrst >> 2;
+  const size_t window_bytes = (hred >> 2) - first_byte + 1;  // bytes per window row
+  const size_t stride = this->get_width_internal() >> 2;     // buffer bytes per row
+  const size_t total = window_bytes * (size_t) (this->y_high_ - this->y_low_);
+
+  while (this->current_data_index_ != total) {
+    const size_t idx = this->current_data_index_++;
+    const size_t row = this->y_low_ + idx / window_bytes;
+    const size_t col = first_byte + idx % window_bytes;
+    bytes_to_send[buf_idx++] = this->buffer_[row * stride + col];
+
+    if (buf_idx == sizeof bytes_to_send) {
+      this->start_data_();
+      this->write_array(bytes_to_send, buf_idx);
+      this->disable();
+      ESP_LOGVV(TAG, "Wrote %zu bytes at %ums", buf_idx, (unsigned) millis());
+      buf_idx = 0;
+
+      if (millis() - start_time > MAX_TRANSFER_TIME) {
+        // Let the main loop run and come back next loop
+        return false;
+      }
+    }
+  }
+
+  // Finished the entire dataset
+  if (buf_idx != 0) {
+    this->start_data_();
+    this->write_array(bytes_to_send, buf_idx);
+    this->disable();
+    ESP_LOGVV(TAG, "Wrote %zu bytes at %ums", buf_idx, (unsigned) millis());
+  }
+  // Cleanup for next transfer
+  this->current_data_index_ = 0;
+
+  // Finished with all window chunks
+  return true;
+}
+
+bool EPaperJD79660::transfer_data() {
   if (this->current_data_index_ == 0) {
+    if (this->use_window_()) {
+      // Dirty rectangle, rounded out to the IC's granularities (4px horizontal) so the
+      // window is a superset of the dirty bounds; pixels outside keep their RAM contents.
+      const uint16_t hrst = this->x_low_ & ~0x0003;
+      const uint16_t hred = (this->x_high_ - 1) | 0x0003;
+      this->write_partial_window_(hrst, hred, this->y_low_, this->y_high_ - 1, true);
+    } else if (this->partial_window_ && this->is_using_partial_update_()) {
+      // A previous update may have left a small window armed; reset to full screen, partial off.
+      this->write_partial_window_(0, this->get_width_internal() - 1, 0, this->get_height_internal() - 1, false);
+    }
     this->command(CMD_TRANSFER);
   }
 
-  return this->transfer_buffer_chunks_();
+  return this->use_window_() ? this->transfer_window_chunks_() : this->transfer_buffer_chunks_();
 }
 
 void EPaperJD79660::refresh_screen([[maybe_unused]] bool partial) {

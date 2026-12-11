@@ -18,7 +18,9 @@ namespace esphome::epaper_spi {
  *   Width must be rounded to multiple of 4.
  * - Fast init/update (shorter wave forms): Yes. Controlled by CONF_FULL_UPDATE_EVERY.
  *   Needs undocumented fastinit sequence, based on likely vendor specific MTP content.
- * - Partial transfer (transfer only changed window): No. Maybe possible by HW.
+ * - Partial transfer (transfer only changed window): Yes via R83H, opt-in per model
+ *   (partial_window constructor flag); refresh stays full screen. Pending hardware
+ *   verification that the DTM write pointer follows the window (JD79668AA does not state it).
  * - Partial refresh (refresh only changed window): No. Likely HW limit.
  *
  * @internal \c final saves few bytes by devirtualization. Remove \c final when subclassing.
@@ -26,10 +28,12 @@ namespace esphome::epaper_spi {
 class EPaperJD79660 final : public EPaperBase {
  public:
   EPaperJD79660(const char *name, uint16_t width, uint16_t height, const uint8_t *init_sequence,
-                size_t init_sequence_length, const uint8_t *fast_update, uint16_t fast_update_length)
+                size_t init_sequence_length, const uint8_t *fast_update, uint16_t fast_update_length,
+                bool partial_window = false)
       : EPaperBase(name, width, height, init_sequence, init_sequence_length, DISPLAY_TYPE_COLOR, 2),
         fast_update_(fast_update),
-        fast_update_length_(fast_update_length) {}
+        fast_update_length_(fast_update_length),
+        partial_window_(partial_window) {}
 
   void fill(Color color) override;
 
@@ -87,11 +91,26 @@ class EPaperJD79660 final : public EPaperBase {
    */
   bool transfer_buffer_chunks_();
 
+  /** Internal: Send only the windowed rows of the frame buffer in chunks (see use_window_()).
+   * \retval true Finished
+   * \retval false Loop time elapsed. Need to call again next loop.
+   */
+  bool transfer_window_chunks_();
+
+  /** Internal: True when the current update should stream only the dirty rectangle via R83H. */
+  bool use_window_() const;
+
+  /** Internal: Send R83H partial window register (nine parameter bytes, JD79668AA section 8.2.24)
+   * HRST/HRED are pixel columns (4px granular), VRST/VRED pixel rows. enable sets PMODE.
+   */
+  void write_partial_window_(uint16_t hrst, uint16_t hred, uint16_t vrst, uint16_t vred, bool enable);
+
   /** @name IC commands @{ */
   static constexpr uint8_t CMD_POWEROFF = 0x02;
   static constexpr uint8_t CMD_DEEPSLEEP = 0x07;
   static constexpr uint8_t CMD_TRANSFER = 0x10;
   static constexpr uint8_t CMD_REFRESH = 0x12;
+  static constexpr uint8_t CMD_PARTIAL_WINDOW = 0x83;
   /** @} */
 
   /** State machine constants for \a step_ */
@@ -134,6 +153,8 @@ class EPaperJD79660 final : public EPaperBase {
   // properties initialised in the constructor
   const uint8_t *const fast_update_{};
   const uint16_t fast_update_length_{};
+  /** Model opts into R83H windowed transfers (hardware-verified panels only) */
+  const bool partial_window_{};
 
   /** Counter for tracking substeps within FSM state */
   FSMState step_{FSMState::NONE};
