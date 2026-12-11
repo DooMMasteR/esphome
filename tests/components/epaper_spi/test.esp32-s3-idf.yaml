@@ -497,6 +497,31 @@ display:
       it.circle(it.get_width() / 2, it.get_height() / 2, 20, Color(255, 0, 0));
       it.circle(it.get_width() / 2, it.get_height() / 2, 10, Color(255, 255, 0));
 
+  # Waveshare 4.2" 4-color e-paper (400x300, BWYR, JD79668)
+  # full_update_every > 1 exercises the windowed transfer path (partial_window)
+  - platform: epaper_spi
+    spi_id: spi_bus
+    model: waveshare-4.2in-g
+    full_update_every: 5
+    cs_pin:
+      allow_other_uses: true
+      number: GPIO5
+    dc_pin:
+      allow_other_uses: true
+      number: GPIO17
+    reset_pin:
+      allow_other_uses: true
+      number: GPIO16
+    busy_pin:
+      allow_other_uses: true
+      number: GPIO4
+      inverted: true
+    lambda: |-
+      it.filled_rectangle(0, 0, it.get_width(), it.get_height(), Color::WHITE);
+      it.circle(it.get_width() / 2, it.get_height() / 2, 60, Color::BLACK);
+      it.circle(it.get_width() / 2, it.get_height() / 2, 40, Color(255, 0, 0));
+      it.circle(it.get_width() / 2, it.get_height() / 2, 20, Color(255, 255, 0));
+
   # Soldered Inkplate 2 3-color e-paper (104x212, BWR)
   - platform: epaper_spi
     spi_id: spi_bus
